@@ -205,11 +205,19 @@ def self_path():
 
 # Claude Code's own bookkeeping. ~/.claude/sessions/<pid>.json is internal.
 
+def command(pid):
+    return subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+
+
 def meta(pid):
     try:
         with open(f"{CLAUDE_DIR}/sessions/{pid}.json", encoding="utf-8") as f:
             m = json.load(f)
     except (OSError, ValueError):
+        return None
+    # sdk-cli is both a script's `claude -p` run (gone in seconds, not a session to manage) and a session
+    # `claude remote-control` started for the phone; only the second carries --sdk-url
+    if m.get("entrypoint") == "sdk-cli" and "--sdk-url" not in command(pid):
         return None
     return m if m.get("sessionId") else None  # an unreadable record; doctor reports it
 
@@ -1297,9 +1305,111 @@ def cmd_tick(a):
         for s in rows:
             if should_sleep(s, keep):
                 put_to_sleep(s)
-    reconcile(sessions())
+        for p in phone_sessions(process_table()):
+            if p["sid"] not in keep and p["status"] not in BUSY and p["status"] != "waiting" \
+                    and time.time() - last_active(p["meta"]) >= IDLE_HOURS * 3600:
+                log(f"{p['title']}: phone session {'ended' if stop(p['pid']) else 'did not end'} after idling")
+    rows = sessions()
+    sync_servers(rows)
+    reconcile(rows)
     save_layout()
     page_sync()
+
+
+# Remote Control servers, so the phone can start new sessions in a folder. A server runs while at least one
+# session in its folder is awake and stops when they are all asleep. Its own sessions count as awake.
+
+SERVE = f"{STATE_DIR}/serve"
+
+
+def serve_dirs():
+    try:
+        with open(SERVE, encoding="utf-8") as f:
+            return [line for line in f.read().splitlines() if line]
+    except OSError:
+        return []
+
+
+def serve_tmux(*args):
+    return subprocess.run(["tmux", "-L", "ccstay-serve", *args], capture_output=True, text=True)
+
+
+def serve_target(folder):
+    return f"=serve-{hashlib.sha1(folder.encode()).hexdigest()[:8]}:"
+
+
+def server_pid(folder):
+    out = serve_tmux("list-panes", "-t", serve_target(folder), "-F", "#{pane_pid} #{pane_dead}").stdout.split()
+    return int(out[0]) if out and out[1] == "0" else None
+
+
+def inside(path, folder):
+    path = os.path.realpath(path)
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def phone_sessions(table):
+    """Sessions a Remote Control server started; claude marks them like a script's `claude -p`, plus --sdk-url."""
+    out = []
+    for pid, (_, _, command) in table.items():
+        m = "--sdk-url" in command and meta(pid)
+        if m:
+            out.append(dict(pid=pid, meta=m, sid=m["sessionId"], cwd=m.get("cwd", ""), status=m.get("status", ""),
+                            title=clean(m.get("name")) or m["sessionId"][:8]))
+    return out
+
+
+def awake_in(folder, rows, phones):
+    return sum(1 for s in rows if s["meta"] and not s["asleep"] and inside(s["cwd"], folder)) \
+        + sum(1 for p in phones if inside(p["cwd"], folder))
+
+
+def start_server(folder):
+    if needs_trust(folder):
+        log(f"{folder}: not trusted yet, no server started")
+        return False
+    argv = [claude_exe(), "remote-control", "--name", os.path.basename(folder), "--spawn", "worktree",
+            "--no-create-session-in-dir"]
+    ok = serve_tmux("new-session", "-d", "-s", serve_target(folder)[1:-1], "-c", folder, *account_env(argv)).returncode == 0
+    log(f"{folder}: server {'started' if ok else 'failed to start'}")
+    return ok
+
+
+def stop_server(folder):
+    """Ctrl-C, as at the keyboard: killed outright, claude keeps the folder marked as served and the next start fails."""
+    serve_tmux("send-keys", "-t", serve_target(folder), "C-c")
+    if not wait_for(lambda: server_pid(folder) is None, 20):
+        serve_tmux("kill-session", "-t", serve_target(folder))
+    log(f"{folder}: server stopped, every session in it is asleep")
+
+
+def sync_servers(rows, table=None):
+    phones = phone_sessions(table or process_table())
+    for folder in serve_dirs():
+        awake, pid = awake_in(folder, rows, phones), server_pid(folder)
+        if awake and not pid:
+            start_server(folder)
+        elif not awake and pid:
+            stop_server(folder)
+
+
+def cmd_serve(a):
+    dirs = serve_dirs()
+    if a.folder:
+        folder = os.path.realpath(resolve_dir(a.folder))
+        dirs = [d for d in dirs if d != folder] + ([] if a.off else [folder])
+        write_atomic(SERVE, "".join(f"{d}\n" for d in dirs))
+        if a.off and server_pid(folder):
+            stop_server(folder)
+        sync_servers(sessions())
+    rows, phones, mem = sessions(), phone_sessions(process_table()), footprints()
+    if not dirs:
+        print("no folders serve the phone; add one with: ccstay serve <folder>")
+    for d in dirs:
+        pid = server_pid(d)
+        mine = [p for p in phones if inside(p["cwd"], d)]
+        server = f"server {mem.get(pid, 0):.0f} MB" if pid else "server off"
+        print(f"{fit(os.path.basename(d), 25)}  {server:<16}  {awake_in(d, rows, phones)} awake, {len(mine)} from the phone  {d}")
 
 
 def cmd_restore(a):
@@ -2443,6 +2553,8 @@ def parser():
     add("page", cmd_page, "keep the published folders page up to date by itself", (("state",), dict(choices=["on", "off"])))
     add("themes", cmd_themes, "list the looks the folders page can use")
     add("tick", cmd_tick, "snapshot and auto-sleep once (run by the timer)")
+    add("serve", cmd_serve, "let the phone start sessions in a folder while any session there is awake",
+        (("folder",), dict(nargs="?")), (("--off",), dict(action="store_true")))
     add("hooks", cmd_hooks, "optional: record session starts and exits at once", (("state",), dict(choices=["on", "off"])))
     add("doctor", cmd_doctor, "check tmux, Claude Code internals, the timer and hooks")
     add("setup", cmd_setup, "turn on the timer and hooks, then check everything",

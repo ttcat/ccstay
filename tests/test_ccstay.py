@@ -638,6 +638,20 @@ class Herdr(unittest.TestCase):
         (s,) = self.found(self.table)
         self.assertEqual((s["sid"], s["herdr"], s["tty"], s["asleep"]), ("abc", "t5", "", False))
 
+    def test_a_scripts_claude_p_run_is_not_a_session(self):
+        with open(f"{self.tmp}/sessions/30.json", "w") as f:
+            json.dump(dict(pid=30, sessionId="abc", cwd="/w", status="busy", name="work", entrypoint="sdk-cli"), f)
+        self.assertEqual(self.found(self.table), [])
+
+    def test_a_session_remote_control_started_for_the_phone_is_a_session(self):
+        with open(f"{self.tmp}/sessions/30.json", "w") as f:
+            json.dump(dict(pid=30, sessionId="abc", cwd="/w", status="busy", name="work", entrypoint="sdk-cli"), f)
+        with mock.patch.object(ccstay, "CLAUDE_DIR", self.tmp):
+            with mock.patch.object(ccstay, "command", return_value="claude --print --sdk-url https://api.anthropic.com/x\n"):
+                self.assertEqual(ccstay.meta(30)["sessionId"], "abc")
+            with mock.patch.object(ccstay, "command", return_value="claude -p hello\n"):
+                self.assertIsNone(ccstay.meta(30))
+
     def test_a_sleeping_session_in_herdr_is_found(self):
         table = {**self.table, 30: (20, "ttys1", "/bin/sh -c x ccstay-hold /s/screens/def.txt nap claude -r def")}
         (s,) = self.found(table)
@@ -1060,6 +1074,49 @@ class AccountFolder(unittest.TestCase):
             self.assertEqual(ccstay.account_env(["claude"]), ["-e", "CLAUDE_CONFIG_DIR=/x/backup", "claude"])
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(ccstay.account_env(["claude"]), ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR", "claude"])
+
+
+class Serve(unittest.TestCase):
+    """A folder's Remote Control server runs while any session there is awake, its own phone sessions included."""
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="ccstay"))
+        self.folder = f"{self.tmp}/proj"
+        os.makedirs(f"{self.folder}/.claude/worktrees/a")
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def row(self, cwd, asleep=False):
+        return dict(meta=None if asleep else {"sessionId": "x"}, asleep=asleep, cwd=cwd)
+
+    def sync(self, rows, phones=(), running=None):
+        with mock.patch.object(ccstay, "serve_dirs", return_value=[self.folder]), \
+                mock.patch.object(ccstay, "phone_sessions", return_value=list(phones)), \
+                mock.patch.object(ccstay, "server_pid", return_value=running), \
+                mock.patch.object(ccstay, "start_server") as start, mock.patch.object(ccstay, "stop_server") as stop:
+            ccstay.sync_servers(rows, table={})
+        return start.called, stop.called
+
+    def test_an_awake_session_in_the_folder_starts_its_server(self):
+        self.assertEqual(self.sync([self.row(self.folder)]), (True, False))
+
+    def test_a_running_server_is_left_alone_while_a_session_is_awake(self):
+        self.assertEqual(self.sync([self.row(self.folder)], running=99), (False, False))
+
+    def test_the_server_stops_when_every_session_there_is_asleep(self):
+        self.assertEqual(self.sync([self.row(self.folder, asleep=True)], running=99), (False, True))
+
+    def test_a_phone_session_in_a_worktree_keeps_the_server(self):
+        phone = dict(cwd=f"{self.folder}/.claude/worktrees/a")
+        self.assertEqual(self.sync([self.row(self.folder, asleep=True)], [phone], running=99), (False, False))
+
+    def test_a_session_in_a_sibling_folder_does_not_count(self):
+        os.makedirs(f"{self.tmp}/proj2")
+        self.assertEqual(self.sync([self.row(f"{self.tmp}/proj2")]), (False, False))
+
+    def test_phone_sessions_are_told_apart_from_scripts(self):
+        table = {7: (1, "??", "claude --print --sdk-url https://api.anthropic.com/v1/code/sessions/cse_1"),
+                 8: (1, "??", "claude -p hello")}
+        with mock.patch.object(ccstay, "meta", side_effect=lambda pid: {"sessionId": f"s{pid}", "cwd": "/w"}):
+            self.assertEqual([p["pid"] for p in ccstay.phone_sessions(table)], [7])
 
 
 if __name__ == "__main__":

@@ -1368,7 +1368,10 @@ def start_server(folder):
     if needs_trust(folder):
         log(f"{folder}: not trusted yet, no server started")
         return False
-    argv = [claude_exe(), "remote-control", "--name", os.path.basename(folder), "--spawn", "worktree",
+    # a git worktree each keeps phone sessions out of each other's way; a folder that is no repository can only share
+    repo = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+    spawn = "worktree" if repo and os.path.realpath(repo) == folder else "same-dir"
+    argv = [claude_exe(), "remote-control", "--name", os.path.basename(folder), "--spawn", spawn,
             "--no-create-session-in-dir"]
     ok = serve_tmux("new-session", "-d", "-s", serve_target(folder)[1:-1], "-c", folder, *account_env(argv)).returncode == 0
     log(f"{folder}: server {'started' if ok else 'failed to start'}")

@@ -59,6 +59,7 @@ One session is also worth more than it used to be. Anthropic now suggests [foldi
 | Phone-friendly list of sessions | `ccstay folders` |
 | Choose where new sessions open, or see the choice | `ccstay terminal [auto\|iterm\|ghostty\|terminal\|herdr\|none]` |
 | Keep the published page up to date | `ccstay page on` |
+| Start new sessions in a folder from your phone | `ccstay serve <folder>` (`--off` to stop) |
 
 ## Install
 

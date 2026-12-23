@@ -59,6 +59,7 @@
 | 手機用的 session 清單 | `ccstay folders` |
 | 選擇新 session 開在哪裡，或看目前的設定 | `ccstay terminal [auto\|iterm\|ghostty\|terminal\|herdr\|none]` |
 | 讓已發布的手機頁自動保持最新 | `ccstay page on` |
+| 用手機在某個資料夾開新 session | `ccstay serve <資料夾>`（`--off` 停止） |
 
 ## 安裝
 

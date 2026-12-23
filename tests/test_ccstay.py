@@ -711,6 +711,46 @@ class Herdr(unittest.TestCase):
         self.assertEqual(start.call_args.args[1][-2:], ["-r", "abc"])
 
 
+class Phone(unittest.TestCase):
+    """A session the phone started has no tab, yet it is recorded, so `closed` and `reopen` find it once it ends."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ccstay")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.phone = dict(pid=7, sid="abc12345-phone", cwd=self.tmp, status="idle", title="budget check", meta=dict(bridgeSessionId="session_01Abc"))
+        for name, value in dict(STATE_DIR=self.tmp, SNAPSHOT=f"{self.tmp}/sessions.json", EVENTS=f"{self.tmp}/events.jsonl").items():
+            p = mock.patch.object(ccstay, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def reconcile(self, phones, boot="b", rows=()):
+        with mock.patch.object(ccstay, "phone_sessions", return_value=list(phones)), mock.patch.object(ccstay, "process_table", return_value={}), \
+                mock.patch.object(ccstay, "current_ids", return_value=(boot, "tmux", "iterm", "herdr")), \
+                mock.patch.object(ccstay, "transcript", return_value=self.tmp):
+            return ccstay.reconcile(list(rows))
+
+    def test_a_phone_session_that_ended_is_closed_and_found_by_name(self):
+        self.assertEqual(self.reconcile([self.phone])["abc12345-phone"]["state"], "open")
+        saved = self.reconcile([])
+        self.assertEqual(saved["abc12345-phone"]["state"], "closed")
+        pool = [e for e in saved.values() if e["state"] in ("closed", "interrupted", "gone")]
+        self.assertEqual(ccstay.find("budget", pool)["cwd"], self.tmp)
+        self.assertEqual(saved["abc12345-phone"]["bridge"], "session_01Abc")  # what `reopen <id from the link>` matches
+
+    def test_a_session_that_just_started_is_not_idle_since_1970(self):
+        self.assertEqual(ccstay.last_active(dict(sessionId="new", cwd=self.tmp, startedAt=5000)), 5)
+
+    def test_a_reboot_does_not_queue_a_phone_session_for_restore(self):
+        self.reconcile([self.phone])
+        self.assertEqual(self.reconcile([], boot="b2")["abc12345-phone"]["state"], "closed")
+
+    def test_reopened_it_is_an_ordinary_session_that_a_reboot_interrupts(self):
+        self.reconcile([self.phone])
+        self.reconcile([])
+        row = dict(sid="abc12345-phone", name="budget-check", title="budget check", cwd=self.tmp, asleep=False, tty="", herdr="")
+        self.assertNotIn("phone", self.reconcile([], rows=[row])["abc12345-phone"])
+        self.assertEqual(self.reconcile([], boot="b2")["abc12345-phone"]["state"], "interrupted")
+
+
 class Native(unittest.TestCase):
     def test_only_processes_under_iterm_count(self):
         table = {1: (0, "??", "launchd"), 5: (1, "??", "/Applications/iTerm.app/Contents/MacOS/iTerm2"),

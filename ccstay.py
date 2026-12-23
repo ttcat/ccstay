@@ -236,7 +236,8 @@ def moved_transcript(sid):
 
 
 def last_active(m):
-    t = (m.get("statusUpdatedAt") or m.get("updatedAt") or 0) / 1000
+    # startedAt: a session that has not answered yet has no status time and no transcript, and is not idle since 1970
+    t = (m.get("statusUpdatedAt") or m.get("updatedAt") or m.get("startedAt") or 0) / 1000
     try:
         return max(t, os.path.getmtime(transcript(m.get("cwd", ""), m.get("sessionId", ""))))
     except OSError:
@@ -1145,6 +1146,7 @@ def reconcile(rows):
     """Bring the record of every session up to date. Records are never dropped."""
     now, (boot, server, iterm, herdr) = time.time(), current_ids()
     live = {s["sid"]: s for s in rows if s["sid"]}
+    phones = {p["sid"]: p for p in phone_sessions(process_table()) if p["sid"] not in live}
     with locked():
         saved = read_snapshot()
         for ev in take_events():  # only /exit and logout say the user meant it; shutdown reports "other"
@@ -1154,11 +1156,21 @@ def reconcile(rows):
         for sid, s in live.items():
             saved[sid] = {**saved.get(sid, {}), **record(s, boot, server, iterm, herdr)}
             saved[sid].pop("missing_since", None)
+            saved[sid].pop("phone", None)  # reopened by ccstay, it is an ordinary session now
+        for sid, p in phones.items():  # started from the phone: no tab of ours, but `closed` and `reopen` must find it
+            saved[sid] = {**saved.get(sid, {}), "sid": sid, "name": unique_name(p["title"], ()), "title": p["title"],
+                          "cwd": p["cwd"], "asleep": False, "state": "open", "native": False, "tty": "", "herdr": "",
+                          "boot": boot, "terminal": "", "phone": True, "last_seen": now,
+                          # the phone's own title never reaches this computer; the id in its link does
+                          "bridge": p["meta"].get("bridgeSessionId", "")}
+            saved[sid].pop("missing_since", None)
         for sid, e in saved.items():
-            if sid in live:
+            if sid in live or sid in phones:
                 continue
             if e["state"] in ("open", "suspect"):
-                state = next_state(e, boot, iterm if e.get("native") else herdr if e.get("herdr") else server, now)
+                # a phone session is never "interrupted": restore would open a tab for each after a reboot
+                state = "closed" if e.get("phone") else \
+                    next_state(e, boot, iterm if e.get("native") else herdr if e.get("herdr") else server, now)
                 e.setdefault("missing_since", now)
                 if state != "suspect":
                     e["ended_at"] = now
@@ -1242,7 +1254,7 @@ def last_worked(e):
 def cmd_closed(a):
     """Every session that is no longer running, newest first."""
     rows = [e for e in reconcile(sessions()).values() if e["state"] in ("closed", "interrupted", "gone")]
-    rows = [e for e in rows if a.text.lower() in f"{e['title']} {e['name']} {e['cwd']}".lower()]
+    rows = [e for e in rows if a.text.lower() in f"{e['title']} {e['name']} {e['cwd']} {e.get('bridge', '')}".lower()]
     for e in sorted(rows, key=last_worked, reverse=True)[:a.limit]:
         when = datetime.fromtimestamp(last_worked(e))
         print(f"{e['state']:12}{when:%m/%d %H:%M}  {fit(e['title'], 34)} {e['cwd'].replace(HOME, '~')}  {e['sid'][:8]}")
@@ -1270,13 +1282,13 @@ def reopen(e, term, new_window=False, gate=None):
 
 def cmd_reopen(a):
     pool = [e for e in reconcile(sessions()).values() if e["state"] in ("closed", "interrupted", "gone")]
-    e = find(a.session, pool, key=lambda x: x["sid"][:8] == a.session)
+    e = find(a.session, pool, key=lambda x: x["sid"][:8] == a.session or a.session == x.get("bridge"))
     if e["state"] == "gone":
         die(f"the conversation of {e['title']} no longer exists, Claude Code has cleaned it up")
     if not os.path.isdir(e["cwd"]):
         die(f"folder is gone: {e['cwd']}")
     fields = reopen({**e, "asleep": False}, pick_terminal(a.terminal))
-    set_fields(e["sid"], asleep=False, **fields)
+    set_fields(e["sid"], asleep=False, phone=False, **fields)
     answer_trust({k: fields[k] for k in ("name", "tty", "herdr") if k in fields}, e["cwd"])
     print(f"{e['title']}: reopened")
 
@@ -1306,8 +1318,9 @@ def cmd_tick(a):
             if should_sleep(s, keep):
                 put_to_sleep(s)
         for p in phone_sessions(process_table()):
+            last = last_active(p["meta"])  # 0: nothing says when it was used, so nothing says it idles
             if p["sid"] not in keep and p["status"] not in BUSY and p["status"] != "waiting" \
-                    and time.time() - last_active(p["meta"]) >= IDLE_HOURS * 3600:
+                    and last and time.time() - last >= IDLE_HOURS * 3600:
                 log(f"{p['title']}: phone session {'ended' if stop(p['pid']) else 'did not end'} after idling")
     rows = sessions()
     sync_servers(rows)

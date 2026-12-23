@@ -187,7 +187,7 @@ On a Mac, say yes when `ccstay setup` asks, or run `ccstay autorestore on`, and 
 Run `ccstay sleep <name>`, or let idle sessions sleep on their own. A session of 100 MB or more drops to about 3 MB and resumes with Enter.
 
 **How do I find a Claude Code session I closed?**
-Run `ccstay closed <text>` to search by title or folder, then `ccstay reopen <name or id>`.
+Run `ccstay closed <text>` to search by title or folder, then `ccstay reopen <name or id>`. Sessions started from the phone in a served folder are found too. The title the phone shows never reaches your computer, so search for one by the id at the end of its link: `ccstay reopen session_01Abc…`. After a restart they stay closed until you reopen them.
 
 **Can I manage Claude Code sessions from my phone?**
 Yes. Open a session in the Claude app through Remote Control and ask Claude to run any `ccstay` command.

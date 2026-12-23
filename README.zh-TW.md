@@ -187,7 +187,7 @@ Mac 上在 `ccstay setup` 問的時候選要，或執行 `ccstay autorestore on`
 執行 `ccstay sleep <名稱>`，或讓閒置 session 自動休眠。100 MB 以上的 session 會降到約 3 MB，按 Enter 就能接回。
 
 **怎麼找回關掉的 Claude Code session？**
-用 `ccstay closed <文字>` 搜尋標題或資料夾，再用 `ccstay reopen <名稱或編號>` 打開。
+用 `ccstay closed <文字>` 搜尋標題或資料夾，再用 `ccstay reopen <名稱或編號>` 打開。從手機在資料夾裡開的 session 也找得到。手機上顯示的標題不會存到電腦，所以要用連結最後那段編號來找：`ccstay reopen session_01Abc…`。重開機後它們維持關閉，要用時再自己打開。
 
 **可以用手機管理 Claude Code session 嗎？**
 可以。在 Claude App 透過 Remote Control 打開 session，請 Claude 執行任何 `ccstay` 指令。

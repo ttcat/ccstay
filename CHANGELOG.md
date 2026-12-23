@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ccstay closed` lists sessions the phone started in a served folder, and `ccstay reopen` brings one back, by name or by the id in its link (`session_01…`). Before, ccstay kept no record of them, so one that ended, or was lost in a restart, could not be found. `restore` leaves them closed: they had no tab to return to
+- A session the phone just started is no longer ended as idle. It has no status time and no conversation file until its first answer, which read as idle since 1970, so a check landing in that gap stopped it and the phone showed "session crashed"
 - `wake`, `reopen`, `restore` and `reload` answer Claude's folder trust prompt when it comes back for a conversation that was already trusted. Claude never saves trust for the home folder, so a session there started again sat at the prompt forever, and `ccstay ls` could not see it. The answer waits a second after the prompt appears: an arrow key sent before Claude listens arrives as Esc, which picks "No, exit" and ends the session
 - With Claude Code's "Remote Control at startup" setting on, a session keeps its name in `ccstay ls` across sleep, wake and restart. Since 0.2.8 the name only reached Remote Control, so Claude gave the session a new random name (`project-a2`, then `project-76`) on every start, and `ccstay wake <old name>` found nothing
 
